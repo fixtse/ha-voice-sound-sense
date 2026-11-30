@@ -238,9 +238,8 @@ through the gate does not stop any microphone listeners by itself.
 Measurement and automatic volume changes pause when either gate is false.
 Disabling Dynamic Volume retains the existing behavior of resetting the output
 to Dyn Minimum Volume. The gates do not suppress that explicit switch action.
-When capture is gated or callbacks stop, **Sound measurement active** becomes
-off, **Ambient Sound Level** becomes unavailable, and **Sound Detection** becomes
-unknown. Activity classification restarts after fresh samples arrive; a frozen
+When capture is gated or callbacks stop, **Ambient Sound Level** becomes
+unavailable and **Sound Detection** becomes unknown. Activity classification restarts after fresh samples arrive; a frozen
 high reading cannot mature into presence. No microphone listener is started by
 this package, and the gates do not replace the device's privacy controls.
 

@@ -33,18 +33,9 @@ prefix = '''
 #include <vector>
 uint32_t clock_ms = 1000;
 uint32_t millis(){return clock_ms;}
-std::atomic<uint32_t> sound_sense_last_sample_ms{0}, sound_sense_sample_sequence{0};
-std::atomic<bool> sound_sense_sample_seen{false}, sound_sense_sample_recent{false};
+std::atomic<uint32_t> sound_sense_last_sample_ms{0};
+std::atomic<bool> sound_sense_sample_recent{false};
 struct Reading { float state; } ambient_sound_level{0},presence_threshold{30};
-struct Now { int64_t timestamp; bool is_valid() const{return true;} };
-struct Clock { Now now(){return {1800000000+int64_t(clock_ms/1000)};} } sound_sense_clock;
-namespace esphome {
-struct ESPTime {
-  time_t ts;
-  static ESPTime from_epoch_utc(time_t ts){return {ts};}
-  std::string strftime(const char *format) {char buf[32];std::strftime(buf,sizeof(buf),format,std::gmtime(&ts));return buf;}
-};
-}
 using std::optional;
 float current_sound_level = -1;
 bool idle = true, allowed = true;
@@ -60,10 +51,11 @@ def render(text):
         text=text.replace('${'+key+'}',str(value))
     return text.replace('${sound_sense_player_id}', 'external_media_player')
 
-fresh = next(x for x in package['binary_sensor'] if x['id']=='sound_measurement_active')['lambda']
+assert 'binary_sensor' not in package
+assert not any(x['id'] == 'sound_last_audio_sample' for x in package['text_sensor'])
+ambient = next(x for x in package['sensor'] if x['id']=='ambient_sound_level')['lambda']
 classifier = next(x for x in package['text_sensor'] if x['id']=='sound_detection_sensor')['lambda']
-stamp = next(x for x in package['text_sensor'] if x['id']=='sound_last_audio_sample')['lambda']
-for text,name,return_type in ((fresh,'fresh','bool'),(classifier,'classify','optional<std::string>'),(stamp,'timestamp','optional<std::string>')):
+for text,name,return_type in ((ambient,'ambient','float'),(classifier,'classify','optional<std::string>')):
     text=text.replace('${sound_sense_player_idle}','idle').replace('${sound_sense_capture_allowed}','allowed')
     functions.append(f'{return_type} {name}() {{\n'+render(text)+'\n}')
 
@@ -98,25 +90,24 @@ for bits in (16, 24, 32):
 '''
 harness += r'''
   clock_ms=10000;idle=allowed=true;pcm_16_1_0(pcm(16,1,0,0));
-  assert(fresh()); // Digital silence is a fresh sample, not a missing callback.
-  const auto old_stamp=timestamp();const auto seq=sound_sense_sample_sequence.load();
-  clock_ms+=1000;assert(timestamp()==old_stamp); // No heartbeat fabricated from polling.
-  pcm_16_1_0({});assert(sound_sense_sample_sequence.load()==seq);
-  clock_ms+=5000;assert(!fresh());assert(timestamp()==old_stamp);
-  pcm_16_1_0(pcm(16,1,0,16384));assert(fresh());assert(timestamp()>old_stamp);
-  idle=false;assert(!fresh());idle=true;assert(!fresh()); // Require a new sample after gating.
-  pcm_16_1_0(pcm(16,1,0,16384));assert(fresh());
+  assert(std::isfinite(ambient())); // Digital silence is a fresh sample, not a missing callback.
+  clock_ms+=1000;assert(std::isfinite(ambient()));
+  pcm_16_1_0({});
+  clock_ms+=5000;assert(std::isnan(ambient()));
+  pcm_16_1_0(pcm(16,1,0,16384));assert(std::isfinite(ambient()));
+  idle=false;assert(std::isnan(ambient()));idle=true;assert(std::isnan(ambient())); // Require a new sample after gating.
+  pcm_16_1_0(pcm(16,1,0,16384));assert(std::isfinite(ambient()));
   ambient_sound_level.state=60;allowed=false;assert(classify()==optional<std::string>("unknown"));
-  assert(!fresh());allowed=true;
+  assert(std::isnan(ambient()));allowed=true;
   optional<std::string> last;
   for(int i=0;i<9;++i){clock_ms+=2000;pcm_16_1_0(pcm(16,1,0,16384));auto state=classify();if(state)last=state;}
   assert(last==optional<std::string>("presence"));
   // Re-query returns no change; the classifier has reached presence.
   assert(!classify().has_value());
-  idle=false;assert(classify()==optional<std::string>("unknown"));assert(!fresh());
+  idle=false;assert(classify()==optional<std::string>("unknown"));assert(std::isnan(ambient()));
   idle=true;clock_ms+=100;pcm_16_1_0(pcm(16,1,0,16384));
   auto after=classify();assert(!after||*after!="presence"); // No frozen presence after pause.
-  clock_ms=UINT32_MAX-1000;pcm_16_1_0(pcm(16,1,0,0));clock_ms=50;assert(fresh());
+  clock_ms=UINT32_MAX-1000;pcm_16_1_0(pcm(16,1,0,0));clock_ms=50;assert(std::isfinite(ambient()));
 }
 '''
 with tempfile.TemporaryDirectory(prefix='soundsense-pcm-') as tmp:
